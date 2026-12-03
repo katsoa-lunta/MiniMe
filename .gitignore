@@ -1,0 +1,41 @@
+# 语料与真实产物
+data/
+datasets/*.jsonl
+datasets/raw*
+datasets/cleaned*
+# tests/fixtures/ 下的合成语料允许入库
+!tests/fixtures/*.jsonl
+
+# 评测集（用户自己维护，不许入库、不许进训练管线）
+eval/*.jsonl
+
+# 权重与训练产物
+runs/
+weights/
+*.gguf
+*.bin
+*.pt
+*.ckpt
+*.safetensors
+adapter/
+*.gguf.json
+
+# 密钥与本地配置
+.env
+*.key
+*.pem
+
+# Python 产物
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+.ruff_cache/
+venv/
+
+# 编辑器与系统
+.idea/
+.vscode/
+.DS_Store

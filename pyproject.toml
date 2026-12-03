@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "minime"
+version = "0.1.0"
+description = "单机自用的数字分身微调本地工具（玩具管线默认离线可跑）"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["ruff"]
+
+[project.scripts]
+minime = "minime.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["minime*"]
+
+[tool.ruff]
+target-version = "py310"
+line-length = 100
+# 语料、权重、评测集等真实产物目录不参与 lint。
+extend-exclude = ["data", "datasets", "eval", "runs"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "W"]
