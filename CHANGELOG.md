@@ -1,5 +1,24 @@
 # 变更记录
 
+## [0.2.0]
+
+### 新增
+
+- `minime train --backend llamafactory`：ShareGPT JSONL → LLaMA-Factory ShareGPT
+  JSON 与 `dataset_info.json`，生成带上下文截断、rank、学习率与步数取舍的
+  QLoRA 配置，通过本机 `llamafactory-cli` 启动真实训练。
+- CUDA/torch 检测：GPU 可用时默认 4bit QLoRA；无可用 CUDA 时明确提示只能
+  玩具规模冒烟，自动改为 CPU LoRA 并限制最多 2 步。外部训练默认 1800 秒硬超时。
+- 真实后端复用四要素与评测集哈希泄漏硬闸；`MINIME_TESTS_ALLOW_TRAIN=1`
+  仍是显式训练开关。语料转换副本、配置、adapter、合并模型与 GGUF 强制落在
+  仓库外，省略 `--out` 时使用系统用户数据目录。
+- `minime export`：LLaMA-Factory merge LoRA → llama.cpp HF→GGUF → 可选量化；
+  `minime infer`：调用本机 `llama-cli` 对已合并 GGUF 做单轮对话推理。
+- `[train]` 可选依赖组、真实训练安装/显存/隐私教程、llama.cpp 安装步骤及
+  双开关真实冒烟测试（默认跳过）。
+- 新增离线回归：数据转换、CUDA/CPU 配置、GPU 检测、真实后端硬闸、默认训练
+  护栏、模拟外部训练、GGUF 命令编排与真实推理接口。
+
 ## [0.1.0] - 2026-12-03
 
 ### 新增

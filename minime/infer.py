@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 from pathlib import Path
 
 from .train import MAX_ORDER
@@ -57,3 +58,50 @@ def generate(weights: dict, user_text: str, max_chars: int = 80) -> str:
         output.append(nxt)
         context += nxt
     return "".join(output)
+
+
+def run_gguf_inference(
+    *,
+    model_path: str | Path,
+    prompt: str,
+    llama_cpp_dir: str | Path,
+    max_tokens: int = 128,
+    temperature: float = 0.7,
+    timeout_seconds: int = 300,
+) -> list[str]:
+    """用本机 llama.cpp 对合并后的 GGUF 做单轮对话推理。
+
+    llama.cpp 不直接加载 LoRA adapter；先经 ``minime export`` 合并并转成 GGUF。
+    玩具 ``generate`` 仍只读 weights.json，两条推理路径互不混淆。
+    """
+    from .gguf import find_llama_cli
+    from .llamafactory import RealBackendError, ensure_external_output
+
+    model = ensure_external_output(model_path)
+    if not model.is_file() or model.suffix.lower() != ".gguf":
+        raise RealBackendError(f"GGUF 模型不存在或扩展名非法：{model}")
+    if not prompt.strip() or max_tokens <= 0 or temperature < 0:
+        raise RealBackendError("prompt 不能为空，max_tokens 必须为正数，temperature 不能为负数")
+    llama_cli = find_llama_cli(llama_cpp_dir)
+    command = [
+        str(llama_cli),
+        "-m",
+        str(model),
+        "-cnv",
+        "--single-turn",
+        "-p",
+        prompt,
+        "-n",
+        str(max_tokens),
+        "--temp",
+        str(temperature),
+    ]
+    try:
+        completed = subprocess.run(command, check=False, timeout=timeout_seconds)
+    except subprocess.TimeoutExpired as exc:
+        raise RealBackendError(f"llama.cpp 推理超过 {timeout_seconds} 秒，已终止") from exc
+    except OSError as exc:
+        raise RealBackendError(f"无法启动 llama-cli：{exc}") from exc
+    if completed.returncode != 0:
+        raise RealBackendError(f"llama-cli 推理失败（退出码 {completed.returncode}）")
+    return command

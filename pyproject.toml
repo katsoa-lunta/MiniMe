@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "minime"
-version = "0.1.0"
-description = "单机自用的数字分身微调本地工具（玩具管线默认离线可跑）"
+version = "0.2.0"
+description = "单机自用的数字分身微调工具（离线玩具管线 + 可选 QLoRA/GGUF）"
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }
@@ -13,6 +13,20 @@ dependencies = []
 
 [project.optional-dependencies]
 dev = ["ruff"]
+train = [
+    "llamafactory>=0.9.3",
+    "torch>=2.4",
+    "transformers>=4.45",
+    "peft>=0.13",
+    "accelerate>=0.34",
+    "datasets>=2.21",
+    "trl>=0.9",
+    "sentencepiece>=0.2",
+    "safetensors>=0.4",
+    "pyyaml>=6",
+    # bitsandbytes 的 CUDA QLoRA 走 Linux/WSL2；原生 Windows 仅 CPU LoRA 冒烟。
+    "bitsandbytes>=0.43; platform_system == 'Linux'",
+]
 
 [project.scripts]
 minime = "minime.cli:main"

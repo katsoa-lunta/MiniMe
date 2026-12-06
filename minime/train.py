@@ -1,20 +1,15 @@
-"""玩具训练管线：纯标准库实现的字符级 bigram 计数模型。
-
-存在意义是离线、无 GPU、无真实模型环境下跑通
-「数据集 → 训练 → 玩具权重 → 推理生成」全流程，确定性、秒级完成。
-真实训练后端（unsloth / llama-factory QLoRA）为可选增强路径，默认不启用。
+"""训练入口：默认玩具 n-gram，可选 LLaMA-Factory QLoRA 真实后端。
 
 可复现性硬约定：train_report.json 必须落盘随机种子、基座模型版本、
 LoRA 配置、数据集哈希四样，缺一样训练拒绝启动。
 
 防泄漏硬闸：评测集（eval/）由用户自己维护、不许进训练管线；
-启动时校验评测集哈希不在训练数据里，违例拒绝启动。
+启动时校验评测集哈希不在训练数据里，违例拒绝启动。两个后端共用此入口。
 """
 
 from __future__ import annotations
 
 import json
-import os
 from collections import Counter
 from pathlib import Path
 
@@ -31,13 +26,13 @@ REQUIRED_REPORT_FIELDS = ("seed", "base_model_version", "lora_config", "dataset_
 # （足以区分"喝奶茶吗"与"睡午觉吗"这类同尾问题）。
 MAX_ORDER = 8
 
-# 渲染训练文本时的角色前缀。bigram 依赖这些前缀学会
+# 渲染训练文本时的角色前缀。n-gram 依赖这些前缀学会
 # 「U: …\nA: …」的轮次结构，推理时才能接在 A: 后面续写。
 ROLE_PREFIX = {"system": "S", "user": "U", "assistant": "A"}
 
 
 class TrainConfigError(ValueError):
-    """可复现性四要素缺失时抛出，训练拒绝启动。"""
+    """可复现性四要素缺失或训练参数非法时抛出，训练拒绝启动。"""
 
 
 class LeakGuardError(RuntimeError):
@@ -74,19 +69,14 @@ def check_leak_guard(train_conversations: list[dict], eval_dir: str | Path | Non
     return len(eval_conversations)
 
 
-def train(
-    dataset_path: str | Path,
+def _prepare_training_request(
+    dataset_path: str | Path | None,
     seed: int | None,
     base_model_version: str | None,
     lora_config: dict | None,
-    out_dir: str | Path,
-    eval_dir: str | Path | None = None,
-) -> dict:
-    """训练玩具权重并落盘 train_report.json，返回报告。
-
-    seed / base_model_version / lora_config 任一缺失（None）即拒绝启动；
-    数据集哈希由本函数计算，天然不会缺。
-    """
+    eval_dir: str | Path | None,
+) -> tuple[Path, list[dict], int, int, str, dict]:
+    """所有后端共用的启动前硬闸；通过前不得转换语料或启动外部进程。"""
     missing = []
     if seed is None:
         missing.append("seed")
@@ -99,22 +89,41 @@ def train(
             f"可复现性要素缺失：{', '.join(missing)}。"
             "train_report.json 必须落盘随机种子、基座模型版本、LoRA 配置、数据集哈希四样。"
         )
+    if dataset_path is None:
+        raise TrainConfigError("缺少 dataset_path，拒绝启动训练")
 
-    dataset_path = Path(dataset_path)
-    conversations = load_jsonl(dataset_path)
+    resolved_dataset = Path(dataset_path)
+    conversations = load_jsonl(resolved_dataset)
     if not conversations:
         raise TrainConfigError("数据集为空，拒绝启动训练")
-
     eval_count = check_leak_guard(conversations, eval_dir)
+    return (
+        resolved_dataset,
+        conversations,
+        eval_count,
+        seed,
+        base_model_version,
+        lora_config,
+    )
+
+
+def _train_toy(
+    *,
+    dataset_path: Path,
+    conversations: list[dict],
+    eval_count: int,
+    seed: int,
+    base_model_version: str,
+    lora_config: dict,
+    out_dir: str | Path | None,
+) -> dict:
+    if out_dir is None:
+        raise TrainConfigError("玩具后端需要显式指定 --out；真实后端可省略并使用用户数据目录")
 
     # 字符级 n-gram（最高 MAX_ORDER 阶），计数与输入顺序无关
     # （加法交换律），所以无论 seed 如何洗牌，计数结果完全一致——这是
     # 本玩具管线确定性的来源。seed 仍记录在案，因为真实后端下 seed
     # 会影响数据顺序与初始化，接口上不许缺。
-    # 长上下文是"记忆"训练对的关键：比如「去\nA: 」这种 5 元上下文
-    # 只出现在某一条训练对后面，贪心解码就能逐字复现风格化回复。
-    # 建模方式：对文本里每个位置 i，用其左侧最多 MAX_ORDER 个字符
-    # 作为 key，位置 i 的字符作为计数目标。
     counts: dict[int, dict[str, Counter[str]]] = {order: {} for order in range(1, MAX_ORDER + 1)}
     for obj in conversations:
         text = render_conversation(obj)
@@ -134,9 +143,9 @@ def train(
             for order, sub in counts.items()
         },
     }
-    out_dir = Path(out_dir)
-    out_dir.mkdir(parents=True, exist_ok=True)
-    weights_path = out_dir / "weights.json"
+    resolved_out = Path(out_dir)
+    resolved_out.mkdir(parents=True, exist_ok=True)
+    weights_path = resolved_out / "weights.json"
     weights_path.write_text(json.dumps(weights, ensure_ascii=False), encoding="utf-8")
 
     report = {
@@ -150,24 +159,73 @@ def train(
         "backend": "toy-char-ngram",
         "note": "玩具权重：由合成语料训练，仅用于验证管线，不包含任何真实信息。",
     }
-    report_path = out_dir / "train_report.json"
+    report_path = resolved_out / "train_report.json"
     report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     return report
 
 
-def run_real_backend_training(*_args: object, **_kwargs: object) -> None:
-    """真实训练后端（unsloth / llama-factory QLoRA）的占位接口。
-
-    默认不启用：仅当显式设置 MINIME_TESTS_ALLOW_TRAIN=1 时才允许进入，
-    且需要额外安装训练栈依赖（见 README.md「真实训练后端」）。
-    """
-    if os.environ.get("MINIME_TESTS_ALLOW_TRAIN") != "1":
-        raise PermissionError(
-            "真实训练后端已被护栏禁用：默认无条件禁止真实训练，"
-            "即使本机有 GPU。显式设置 MINIME_TESTS_ALLOW_TRAIN=1 才放行"
-            "（几分钟级玩具任务，CI 不跑这条路径）。"
+def train(
+    dataset_path: str | Path,
+    seed: int | None,
+    base_model_version: str | None,
+    lora_config: dict | None,
+    out_dir: str | Path | None = None,
+    eval_dir: str | Path | None = None,
+    backend: str = "toy",
+    **backend_options: object,
+) -> dict:
+    """训练并落盘 train_report.json；backend=toy 保持纯标准库离线行为。"""
+    if backend == "llamafactory":
+        return run_real_backend_training(
+            dataset_path=dataset_path,
+            seed=seed,
+            base_model_version=base_model_version,
+            lora_config=lora_config,
+            out_dir=out_dir,
+            eval_dir=eval_dir,
+            **backend_options,
         )
-    raise NotImplementedError(
-        "真实训练后端为可选增强路径：请安装 unsloth / llama-factory 后"
-        "参考 README.md 的 QLoRA 指引自行接入。"
+    if backend != "toy":
+        raise TrainConfigError(f"未知训练后端：{backend!r}，可选 toy / llamafactory")
+    prepared = _prepare_training_request(
+        dataset_path, seed, base_model_version, lora_config, eval_dir
+    )
+    resolved_dataset, conversations, eval_count, valid_seed, valid_base, valid_lora = prepared
+    return _train_toy(
+        dataset_path=resolved_dataset,
+        conversations=conversations,
+        eval_count=eval_count,
+        seed=valid_seed,
+        base_model_version=valid_base,
+        lora_config=valid_lora,
+        out_dir=out_dir,
+    )
+
+
+def run_real_backend_training(
+    dataset_path: str | Path | None = None,
+    seed: int | None = None,
+    base_model_version: str | None = None,
+    lora_config: dict | None = None,
+    out_dir: str | Path | None = None,
+    eval_dir: str | Path | None = None,
+    **backend_options: object,
+) -> dict:
+    """运行 LLaMA-Factory；护栏、四要素、泄漏校验全部先于外部训练进程。"""
+    from .llamafactory import require_real_training_allowed, run_llamafactory_training
+
+    require_real_training_allowed()
+    prepared = _prepare_training_request(
+        dataset_path, seed, base_model_version, lora_config, eval_dir
+    )
+    resolved_dataset, conversations, eval_count, valid_seed, valid_base, valid_lora = prepared
+    return run_llamafactory_training(
+        dataset_path=resolved_dataset,
+        conversations=conversations,
+        eval_count=eval_count,
+        seed=valid_seed,
+        base_model_version=valid_base,
+        lora_config=valid_lora,
+        out_dir=out_dir,
+        **backend_options,
     )
