@@ -229,7 +229,7 @@ python -m ruff format --check .
 默认测试完全离线：socket 禁网、真实训练护栏关闭、真实冒烟跳过。新增的模拟
 LLaMA-Factory/llama.cpp 用例不会下载模型或启动真实训练。
 
-### 可选真实冒烟（默认不跑）
+### 可选真实冒烟默认不跑
 
 先把小型基座下载到仓库外，再同时设置双开关、**本地模型目录**和对应模板；
 子进程强制 `HF_HUB_OFFLINE=1` / `TRANSFORMERS_OFFLINE=1`，训练一步且有 180 秒硬超时。
